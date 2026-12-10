@@ -161,7 +161,7 @@ export default function App() {
   const [hideMoney, setHideMoney] = useState(false);
 
   // Filter & Search
-  const [activeTab, setActiveTab] = useState('upcoming'); // today | upcoming | done | all
+  const [activeTab, setActiveTab] = useState('upcoming');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Form states
@@ -469,7 +469,6 @@ export default function App() {
       return;
     }
 
-    // Cảnh báo trùng/sát giờ (< 90 phút)
     const conflict = bookings.find(
       (b) =>
         b.id !== editingId &&
@@ -688,7 +687,6 @@ export default function App() {
     }
   };
 
-  // Computed stats & countdown
   const { monthRevenue, monthRemaining, monthExpense, nextBooking, filteredBookings } = useMemo(() => {
     const now = new Date(nowTick);
     const curMonth = now.getMonth();
@@ -1284,7 +1282,7 @@ export default function App() {
               })}
             </ScrollView>
             <TouchableOpacity
-              style={[styles.modalConfirmBtn, { backgroundColor: theme.primary }]}
+              style={[styles.modalFullBtn, { backgroundColor: theme.primary }]}
               onPress={() => {
                 try {
                   player.pause();
@@ -1316,7 +1314,7 @@ export default function App() {
               </TouchableOpacity>
             ))}
             <TouchableOpacity
-              style={[styles.modalCancelBtn, { marginTop: 10 }]}
+              style={[styles.modalFullCancelBtn, { marginTop: 10 }]}
               onPress={() => setThemeModalVisible(false)}
             >
               <Text style={styles.modalCancelText}>Đóng</Text>
@@ -1363,7 +1361,7 @@ export default function App() {
               </TouchableOpacity>
             </View>
             <TouchableOpacity
-              style={[styles.modalConfirmBtn, { backgroundColor: theme.primary }]}
+              style={[styles.modalFullBtn, { backgroundColor: theme.primary }]}
               onPress={() => setChecklistModalVisible(false)}
             >
               <Text style={styles.modalConfirmText}>Xong</Text>
@@ -1416,7 +1414,7 @@ export default function App() {
               ))}
             </ScrollView>
             <TouchableOpacity
-              style={[styles.modalConfirmBtn, { backgroundColor: theme.primary }]}
+              style={[styles.modalFullBtn, { backgroundColor: theme.primary }]}
               onPress={() => setExpenseModalVisible(false)}
             >
               <Text style={styles.modalConfirmText}>Đóng</Text>
@@ -1433,7 +1431,7 @@ export default function App() {
               💾 Sao lưu & Khôi phục
             </Text>
             <TouchableOpacity
-              style={[styles.modalConfirmBtn, { backgroundColor: theme.primary, marginBottom: 14 }]}
+              style={[styles.modalFullBtn, { backgroundColor: theme.primary, marginBottom: 14 }]}
               onPress={handleExportBackup}
             >
               <Text style={styles.modalConfirmText}>📤 Xuất & Gửi bản sao lưu</Text>
@@ -1727,13 +1725,31 @@ const styles = StyleSheet.create({
   modalCancelBtn: {
     flex: 1,
     backgroundColor: '#f3f4f6',
-    paddingVertical: 12,
+    paddingVertical: 13,
     borderRadius: 12,
     alignItems: 'center',
   },
-  modalCancelText: { color: '#374151', fontWeight: '700' },
-  modalConfirmBtn: { flex: 1, paddingVertical: 12, borderRadius: 12, alignItems: 'center' },
-  modalConfirmText: { color: '#ffffff', fontWeight: '800' },
+  modalCancelText: { color: '#374151', fontWeight: '700', fontSize: 15 },
+  modalConfirmBtn: {
+    flex: 1,
+    paddingVertical: 13,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  modalFullBtn: {
+    width: '100%',
+    paddingVertical: 13,
+    borderRadius: 14,
+    alignItems: 'center',
+  },
+  modalFullCancelBtn: {
+    width: '100%',
+    backgroundColor: '#f3f4f6',
+    paddingVertical: 13,
+    borderRadius: 14,
+    alignItems: 'center',
+  },
+  modalConfirmText: { color: '#ffffff', fontWeight: '800', fontSize: 15 },
   toneRow: {
     flexDirection: 'row',
     alignItems: 'center',
