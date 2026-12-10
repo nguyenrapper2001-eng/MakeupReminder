@@ -71,7 +71,7 @@ export default function App() {
   const [notes, setNotes] = useState('');
   const [appointmentDate, setAppointmentDate] = useState(() => {
     const d = new Date();
-    d.setHours(d.getHours() + 3, 0, 0, 0);
+    d.setMinutes(d.getMinutes() + 5, 0, 0);
     return d;
   });
   const [showIosPicker, setShowIosPicker] = useState(false);
@@ -213,51 +213,29 @@ export default function App() {
     const apptMs = new Date(booking.dateIso).getTime();
     const scheduledIds = [];
 
-    const twoHoursMs = apptMs - 2 * 60 * 60 * 1000;
-    if (twoHoursMs > now + 10000) {
-      const id2h = await Notifications.scheduleNotificationAsync({
+    if (apptMs <= now + 3000) {
+      return scheduledIds;
+    }
+
+    for (let i = 0; i < REPEAT_ALARM_COUNT; i++) {
+      const triggerMs = apptMs + i * REPEAT_INTERVAL_SEC * 1000;
+      const idRepeat = await Notifications.scheduleNotificationAsync({
         content: {
-          title: `💄 Sắp đến giờ Makeup (còn 2 tiếng)`,
+          title: `⏰ ĐẾN GIỜ MAKEUP RỒI! (Lần ${i + 1}/${REPEAT_ALARM_COUNT})`,
           body: `Khách: ${booking.clientName} • ${formatDateTime(booking.dateIso)}${
             booking.clientContact ? `\n📍 ${booking.clientContact}` : ''
-          }`,
+          }${booking.notes ? `\n📝 ${booking.notes}` : ''}\n👉 Bấm vào để TẮT chuông báo!`,
           sound: ringtoneFile,
           categoryIdentifier: ALARM_CATEGORY_ID,
           interruptionLevel: 'timeSensitive',
-          data: { bookingId: booking.id, stage: '2h' },
+          data: { bookingId: booking.id, burstIndex: i + 1 },
         },
         trigger: {
           type: Notifications.SchedulableTriggerInputTypes.DATE,
-          date: new Date(twoHoursMs),
+          date: new Date(triggerMs),
         },
       });
-      scheduledIds.push(id2h);
-    }
-
-    const thirtyMinMs = apptMs - 30 * 60 * 1000;
-    const alarmStartMs = thirtyMinMs > now + 5000 ? thirtyMinMs : apptMs > now + 5000 ? now + 5000 : null;
-
-    if (alarmStartMs) {
-      for (let i = 0; i < REPEAT_ALARM_COUNT; i++) {
-        const triggerMs = alarmStartMs + i * REPEAT_INTERVAL_SEC * 1000;
-        const idRepeat = await Notifications.scheduleNotificationAsync({
-          content: {
-            title: `⏰ DẬY ĐI MAKEUP NÀO! (Lần ${i + 1}/${REPEAT_ALARM_COUNT})`,
-            body: `Khách: ${booking.clientName} lúc ${formatDateTime(booking.dateIso)}${
-              booking.notes ? `\n📝 ${booking.notes}` : ''
-            }\n👉 Bấm vào để TẮT chuông báo!`,
-            sound: ringtoneFile,
-            categoryIdentifier: ALARM_CATEGORY_ID,
-            interruptionLevel: 'timeSensitive',
-            data: { bookingId: booking.id, stage: '30m', burstIndex: i + 1 },
-          },
-          trigger: {
-            type: Notifications.SchedulableTriggerInputTypes.DATE,
-            date: new Date(triggerMs),
-          },
-        });
-        scheduledIds.push(idRepeat);
-      }
+      scheduledIds.push(idRepeat);
     }
 
     return scheduledIds;
@@ -287,8 +265,8 @@ export default function App() {
     }
 
     const now = Date.now();
-    if (appointmentDate.getTime() <= now + 10000) {
-      Alert.alert('Giờ hẹn không hợp lệ', 'Vui lòng chọn thời gian ở tương lai.');
+    if (appointmentDate.getTime() <= now + 3000) {
+      Alert.alert('Giờ hẹn không hợp lệ', 'Vui lòng chọn thời gian lớn hơn hiện tại.');
       return;
     }
 
@@ -317,7 +295,7 @@ export default function App() {
 
     Alert.alert(
       '✅ Đã lưu lịch hẹn',
-      `App sẽ nhắc trước 2 tiếng và réo liên tục ${REPEAT_ALARM_COUNT} hồi trước 30 phút cho đến khi bạn bấm tắt!`
+      `Đúng ${formatDateTime(newBooking.dateIso)} app sẽ réo liên tục ${REPEAT_ALARM_COUNT} hồi cho đến khi bạn bấm tắt!`
     );
   };
 
@@ -523,7 +501,7 @@ export default function App() {
             )}
 
             <TouchableOpacity style={styles.saveBtn} onPress={handleAddBooking}>
-              <Text style={styles.saveBtnText}>💾 Lưu Lịch & Đặt Báo Thức Lặp</Text>
+              <Text style={styles.saveBtnText}>💾 Lưu Lịch & Đặt Báo Thức</Text>
             </TouchableOpacity>
           </View>
 
