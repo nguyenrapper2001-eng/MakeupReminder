@@ -1,16 +1,14 @@
-﻿{
+{
   "expo": {
     "name": "Lịch Makeup",
-    "slug": "makeup-reminder",
+    "slug": "MakeupReminder",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.makeup.reminder",
-      "infoPlist": {
-        "UIBackgroundModes": ["remote-notification"]
-      }
+      "bundleIdentifier": "com.makeup.reminder"
     },
     "plugins": [
       [
