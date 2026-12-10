@@ -1,0 +1,36 @@
+﻿{
+  "expo": {
+    "name": "Lịch Makeup",
+    "slug": "makeup-reminder",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.makeup.reminder",
+      "infoPlist": {
+        "UIBackgroundModes": ["remote-notification"]
+      }
+    },
+    "plugins": [
+      [
+        "expo-notifications",
+        {
+          "sounds": [
+            "./assets/sounds/NHAC1.wav",
+            "./assets/sounds/NHAC2.wav",
+            "./assets/sounds/NHAC3.wav",
+            "./assets/sounds/NHAC4.wav",
+            "./assets/sounds/NHAC5.wav",
+            "./assets/sounds/NHAC6.wav",
+            "./assets/sounds/NHAC7.wav",
+            "./assets/sounds/NHAC8.wav",
+            "./assets/sounds/NHAC9.wav",
+            "./assets/sounds/NHAC10.wav"
+          ]
+        }
+      ],
+      "expo-audio"
+    ]
+  }
+}
