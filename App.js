@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
+  AppState,
   Easing,
   KeyboardAvoidingView,
   Linking,
@@ -137,6 +138,16 @@ function formatMoney(val) {
   return num.toLocaleString('vi-VN') + 'đ';
 }
 
+function formatShortMoney(num) {
+  if (!num || num <= 0) return '0';
+  if (num >= 1000000) {
+    const m = num / 1000000;
+    return (Number.isInteger(m) ? m : m.toFixed(1)) + 'tr';
+  }
+  if (num >= 1000) return Math.round(num / 1000) + 'k';
+  return String(num);
+}
+
 function parseNum(val) {
   return Number(String(val || 0).replace(/[^\d]/g, '')) || 0;
 }
@@ -147,6 +158,12 @@ function isSameDay(d1, d2) {
     d1.getMonth() === d2.getMonth() &&
     d1.getDate() === d2.getDate()
   );
+}
+
+function getBookingEarned(b) {
+  if (!b.isDone) return 0;
+  if (typeof b.receivedAmount === 'number') return b.receivedAmount;
+  return b.price || 0;
 }
 
 export default function App() {
@@ -196,7 +213,17 @@ export default function App() {
   const [backupModalVisible, setBackupModalVisible] = useState(false);
   const [restoreText, setRestoreText] = useState('');
 
-  // Countdown tick
+  // Modal xác nhận Thành công + tiền nhận được
+  const [completeModalVisible, setCompleteModalVisible] = useState(false);
+  const [completingBooking, setCompletingBooking] = useState(null);
+  const [receivedInput, setReceivedInput] = useState('');
+
+  // Modal Biểu đồ Hàng tháng & Hàng năm
+  const [chartModalVisible, setChartModalVisible] = useState(false);
+  const [chartMode, setChartMode] = useState('month'); // 'month' | 'year'
+  const [chartYear, setChartYear] = useState(new Date().getFullYear());
+
+  // Countdown tick & Test alarm
   const [nowTick, setNowTick] = useState(Date.now());
   const [testNotifIds, setTestNotifIds] = useState([]);
 
@@ -281,6 +308,49 @@ export default function App() {
     ).start();
   }, [pulseAnim, floatAnim1, floatAnim2, sparkleAnim1, sparkleAnim2]);
 
+  const cancelNotificationIds = async (ids = []) => {
+    for (const id of ids) {
+      try {
+        await Notifications.cancelScheduledNotificationAsync(id);
+      } catch (_) {}
+    }
+  };
+
+  // Tự hủy các hồi chuông 2-3-4-5 khi người dùng mở app lúc chuông đang réo
+  const silenceCurrentlyRingingAlarms = () => {
+    const now = Date.now();
+    setTestNotifIds((prev) => {
+      if (prev.length) {
+        cancelNotificationIds(prev);
+        Notifications.dismissAllNotificationsAsync().catch(() => {});
+      }
+      return [];
+    });
+
+    setBookings((prev) => {
+      let changed = false;
+      const next = prev.map((b) => {
+        if (!b.alarmDismissed && b.notificationIds?.length) {
+          const apptMs = new Date(b.dateIso).getTime();
+          const alarmStartMs = apptMs - (b.alarmOffsetMin || 0) * 60 * 1000;
+          const alarmEndMs = alarmStartMs + REPEAT_ALARM_COUNT * REPEAT_INTERVAL_SEC * 1000 + 15000;
+          if (now >= alarmStartMs - 5000 && now <= alarmEndMs) {
+            cancelNotificationIds(b.notificationIds);
+            changed = true;
+            return { ...b, notificationIds: [], alarmDismissed: true };
+          }
+        }
+        return b;
+      });
+      if (changed) {
+        AsyncStorage.setItem(STORAGE_KEYS.BOOKINGS, JSON.stringify(next));
+        Notifications.dismissAllNotificationsAsync().catch(() => {});
+        return next;
+      }
+      return prev;
+    });
+  };
+
   useEffect(() => {
     const init = async () => {
       try {
@@ -332,8 +402,10 @@ export default function App() {
 
     init();
 
+    // Khi bấm vào thông báo hoặc nút "Tắt chuông báo" -> hủy sạch lần 2-3-4-5...
     const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
       const data = response?.notification?.request?.content?.data;
+      Notifications.dismissAllNotificationsAsync().catch(() => {});
       if (data?.isTestAlarm) {
         stopTestAlarm(true);
       } else if (data?.bookingId) {
@@ -341,20 +413,23 @@ export default function App() {
       }
     });
 
-    return () => responseSub.remove();
+    // Khi người dùng thức dậy và mở app lên -> tự hủy các lần réo còn lại
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        setNowTick(Date.now());
+        silenceCurrentlyRingingAlarms();
+      }
+    });
+
+    return () => {
+      responseSub.remove();
+      appStateSub.remove();
+    };
   }, []);
 
   const persistBookings = async (nextBookings) => {
     setBookings(nextBookings);
     await AsyncStorage.setItem(STORAGE_KEYS.BOOKINGS, JSON.stringify(nextBookings));
-  };
-
-  const cancelNotificationIds = async (ids = []) => {
-    for (const id of ids) {
-      try {
-        await Notifications.cancelScheduledNotificationAsync(id);
-      } catch (_) {}
-    }
   };
 
   const scheduleBookingAlarm = async (booking, ringtoneFile) => {
@@ -374,7 +449,7 @@ export default function App() {
           title: `⏰ ĐẾN GIỜ MAKEUP RỒI! (Lần ${i + 1}/${REPEAT_ALARM_COUNT})`,
           body: `Khách: ${booking.clientName} • ${formatDateTime(booking.dateIso)}${
             booking.clientAddress ? `\n📍 ${booking.clientAddress}` : ''
-          }${booking.notes ? `\n💎 ${booking.notes}` : ''}\n👉 Bấm vào để TẮT chuông báo!`,
+          }${booking.notes ? `\n💎 ${booking.notes}` : ''}\n👉 Bấm vào để TẮT các lần nhắc tiếp theo!`,
           sound: ringtoneFile,
           categoryIdentifier: ALARM_CATEGORY_ID,
           interruptionLevel: 'timeSensitive',
@@ -391,6 +466,7 @@ export default function App() {
   };
 
   const dismissBookingAlarm = async (bookingId, silent = false) => {
+    Notifications.dismissAllNotificationsAsync().catch(() => {});
     setBookings((prev) => {
       const target = prev.find((b) => b.id === bookingId);
       if (target?.notificationIds?.length) cancelNotificationIds(target.notificationIds);
@@ -399,7 +475,7 @@ export default function App() {
       );
       AsyncStorage.setItem(STORAGE_KEYS.BOOKINGS, JSON.stringify(next));
       if (!silent && target) {
-        Alert.alert('🔕 Đã tắt chuông', `Đã tắt chuông báo cho khách ${target.clientName}.`);
+        Alert.alert('🔕 Đã tắt chuông', `Đã hủy toàn bộ lần nhắc tiếp theo cho khách ${target.clientName}.`);
       }
       return next;
     });
@@ -436,6 +512,8 @@ export default function App() {
       deposit: parseNum(deposit),
       isPaidFull: existing?.isPaidFull || false,
       isDone: existing?.isDone || false,
+      receivedAmount: existing?.receivedAmount,
+      completedAt: existing?.completedAt || null,
       notes: notes.trim(),
       alarmOffsetMin,
       dateIso: appointmentDate.toISOString(),
@@ -443,7 +521,9 @@ export default function App() {
       alarmDismissed: false,
     };
 
-    bookingObj.notificationIds = await scheduleBookingAlarm(bookingObj, selectedRingtone);
+    if (!bookingObj.isDone) {
+      bookingObj.notificationIds = await scheduleBookingAlarm(bookingObj, selectedRingtone);
+    }
 
     const filtered = editingId ? bookings.filter((b) => b.id !== editingId) : bookings;
     const next = [bookingObj, ...filtered].sort(
@@ -454,7 +534,7 @@ export default function App() {
 
     Alert.alert(
       editingId ? '✅ Đã cập nhật lịch' : '✅ Đã lưu lịch hẹn',
-      `Chuông sẽ réo liên tục ${REPEAT_ALARM_COUNT} hồi đến khi bạn bấm tắt!`
+      'Đến giờ chuông sẽ réo, chỉ cần chạm vào thông báo là tắt sạch các hồi sau!'
     );
   };
 
@@ -508,11 +588,38 @@ export default function App() {
     setShowIosPicker(true);
   };
 
-  const togglePaidFull = async (item) => {
+  // Mở bảng xác nhận Thành công & nhập số tiền nhận được
+  const openCompleteModal = (item) => {
+    setCompletingBooking(item);
+    const defaultAmt =
+      typeof item.receivedAmount === 'number' ? item.receivedAmount : item.price || 0;
+    setReceivedInput(defaultAmt ? String(defaultAmt) : '');
+    setCompleteModalVisible(true);
+  };
+
+  const confirmCompleteOrder = async () => {
+    if (!completingBooking) return;
+    const amt = parseNum(receivedInput);
+    if (completingBooking.notificationIds?.length) {
+      await cancelNotificationIds(completingBooking.notificationIds);
+    }
     const next = bookings.map((b) =>
-      b.id === item.id ? { ...b, isPaidFull: !b.isPaidFull, isDone: !b.isPaidFull ? true : b.isDone } : b
+      b.id === completingBooking.id
+        ? {
+            ...b,
+            isDone: true,
+            isPaidFull: true,
+            receivedAmount: amt,
+            completedAt: b.completedAt || new Date().toISOString(),
+            notificationIds: [],
+            alarmDismissed: true,
+          }
+        : b
     );
     await persistBookings(next);
+    setCompleteModalVisible(false);
+    setCompletingBooking(null);
+    Alert.alert('🎉 Đơn hàng thành công!', `Đã cộng ${formatMoney(amt)} vào thu nhập tháng.`);
   };
 
   const handleDeleteBooking = (booking) => {
@@ -543,11 +650,11 @@ export default function App() {
     await cancelNotificationIds(testNotifIds);
     const ids = [];
     const baseMs = Date.now();
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       const id = await Notifications.scheduleNotificationAsync({
         content: {
-          title: `🔔 Test Chuông Báo Lặp (${i + 1}/3)`,
-          body: 'Chuông sẽ réo liên tục đến khi bạn bấm Tắt chuông!',
+          title: `🔔 Test Chuông Báo Lặp (${i + 1}/4)`,
+          body: 'Bấm vào thông báo này để hủy sạch các lần 2-3-4 ngay!',
           sound: selectedRingtone,
           categoryIdentifier: ALARM_CATEGORY_ID,
           interruptionLevel: 'timeSensitive',
@@ -563,11 +670,12 @@ export default function App() {
     setTestNotifIds(ids);
     Alert.alert(
       '🔔 Đã hẹn Test 5 giây',
-      'Khóa màn hình iPhone ngay! Chuông sẽ réo 3 hồi liên tiếp cho đến khi bạn bấm tắt.'
+      'Khóa màn hình ngay! Khi lần 1 kêu, bấm vào thông báo là lần 2-3-4 sẽ tự hủy hết.'
     );
   };
 
   const stopTestAlarm = async (silent = false) => {
+    Notifications.dismissAllNotificationsAsync().catch(() => {});
     setTestNotifIds((prev) => {
       if (prev.length) cancelNotificationIds(prev);
       return [];
@@ -644,7 +752,12 @@ export default function App() {
   const addExpense = async () => {
     if (!expTitle.trim() || !parseNum(expAmount)) return;
     const next = [
-      { id: String(Date.now()), title: expTitle.trim(), amount: parseNum(expAmount), dateIso: new Date().toISOString() },
+      {
+        id: String(Date.now()),
+        title: expTitle.trim(),
+        amount: parseNum(expAmount),
+        dateIso: new Date().toISOString(),
+      },
       ...expenses,
     ];
     setExpenses(next);
@@ -668,9 +781,7 @@ export default function App() {
   const handleImportBackup = async () => {
     try {
       const parsed = JSON.parse(restoreText.trim());
-      if (Array.isArray(parsed.bookings)) {
-        await persistBookings(parsed.bookings);
-      }
+      if (Array.isArray(parsed.bookings)) await persistBookings(parsed.bookings);
       if (Array.isArray(parsed.expenses)) {
         setExpenses(parsed.expenses);
         await AsyncStorage.setItem(STORAGE_KEYS.EXPENSES, JSON.stringify(parsed.expenses));
@@ -687,24 +798,45 @@ export default function App() {
     }
   };
 
-  const { monthRevenue, monthRemaining, monthExpense, nextBooking, filteredBookings } = useMemo(() => {
+  // Thống kê tháng hiện tại (tự reset sang tháng mới, không cộng dồn) & dữ liệu Biểu đồ
+  const {
+    currentMonthLabel,
+    monthEarned,
+    monthDoneCount,
+    monthExpense,
+    nextBooking,
+    filteredBookings,
+    monthlyBars,
+    yearlyBars,
+    selectedYearTotal,
+  } = useMemo(() => {
     const now = new Date(nowTick);
     const curMonth = now.getMonth();
     const curYear = now.getFullYear();
 
-    let rev = 0;
-    let rem = 0;
+    let earnedThisMonth = 0;
+    let doneCountThisMonth = 0;
+    const monthTotals = Array(12).fill(0);
+    const yearMap = { [curYear]: 0 };
+
     bookings.forEach((b) => {
+      if (!b.isDone) return;
+      const amt = getBookingEarned(b);
       const d = new Date(b.dateIso);
-      if (d.getMonth() === curMonth && d.getFullYear() === curYear) {
-        const p = b.price || 0;
-        const dep = b.deposit || 0;
-        rev += p;
-        if (!b.isPaidFull) rem += Math.max(0, p - dep);
+      const y = d.getFullYear();
+      const m = d.getMonth();
+
+      if (y === curYear && m === curMonth) {
+        earnedThisMonth += amt;
+        doneCountThisMonth += 1;
       }
+      if (y === chartYear) {
+        monthTotals[m] += amt;
+      }
+      yearMap[y] = (yearMap[y] || 0) + amt;
     });
 
-    const exp = expenses.reduce((sum, e) => {
+    const expThisMonth = expenses.reduce((sum, e) => {
       const d = new Date(e.dateIso);
       return d.getMonth() === curMonth && d.getFullYear() === curYear ? sum + (e.amount || 0) : sum;
     }, 0);
@@ -717,7 +849,7 @@ export default function App() {
     const list = bookings.filter((b) => {
       const d = new Date(b.dateIso);
       if (activeTab === 'today' && !isSameDay(d, now)) return false;
-      if (activeTab === 'upcoming' && (b.isDone || d.getTime() <= nowTick)) return false;
+      if (activeTab === 'upcoming' && b.isDone) return false;
       if (activeTab === 'done' && !b.isDone) return false;
       if (!q) return true;
       return (
@@ -727,18 +859,44 @@ export default function App() {
       );
     });
 
+    const maxM = Math.max(1, ...monthTotals);
+    const mBars = monthTotals.map((val, idx) => ({
+      label: `T${idx + 1}`,
+      value: val,
+      pct: Math.round((val / maxM) * 100),
+      isCurrent: chartYear === curYear && idx === curMonth,
+    }));
+
+    const yearsSorted = Object.keys(yearMap)
+      .map(Number)
+      .sort((a, b) => a - b);
+    const maxY = Math.max(1, ...yearsSorted.map((y) => yearMap[y]));
+    const yBars = yearsSorted.map((y) => ({
+      label: String(y),
+      value: yearMap[y],
+      pct: Math.round((yearMap[y] / maxY) * 100),
+      isCurrent: y === curYear,
+    }));
+
     return {
-      monthRevenue: rev,
-      monthRemaining: rem,
-      monthExpense: exp,
+      currentMonthLabel: `Tháng ${curMonth + 1}/${curYear}`,
+      monthEarned: earnedThisMonth,
+      monthDoneCount: doneCountThisMonth,
+      monthExpense: expThisMonth,
       nextBooking: upcoming[0] || null,
       filteredBookings: list,
+      monthlyBars: mBars,
+      yearlyBars: yBars,
+      selectedYearTotal: monthTotals.reduce((a, b) => a + b, 0),
     };
-  }, [bookings, expenses, nowTick, activeTab, searchQuery]);
+  }, [bookings, expenses, nowTick, activeTab, searchQuery, chartYear]);
 
   const countdownLabel = useMemo(() => {
     if (!nextBooking) return 'Chưa có ca sắp tới 🌸';
-    const diffMin = Math.max(1, Math.round((new Date(nextBooking.dateIso).getTime() - nowTick) / 60000));
+    const diffMin = Math.max(
+      1,
+      Math.round((new Date(nextBooking.dateIso).getTime() - nowTick) / 60000)
+    );
     const h = Math.floor(diffMin / 60);
     const m = diffMin % 60;
     const timeStr = h > 0 ? `${h} giờ ${m} phút` : `${m} phút`;
@@ -761,22 +919,34 @@ export default function App() {
             ]}
           >
             <Animated.Text
-              style={[styles.heroDecoLeft, { opacity: sparkleAnim1, transform: [{ translateY: floatAnim1 }] }]}
+              style={[
+                styles.heroDecoLeft,
+                { opacity: sparkleAnim1, transform: [{ translateY: floatAnim1 }] },
+              ]}
             >
               🌸
             </Animated.Text>
             <Animated.Text
-              style={[styles.heroDecoRight, { opacity: sparkleAnim2, transform: [{ translateY: floatAnim2 }] }]}
+              style={[
+                styles.heroDecoRight,
+                { opacity: sparkleAnim2, transform: [{ translateY: floatAnim2 }] },
+              ]}
             >
               🦋
             </Animated.Text>
             <Animated.Text
-              style={[styles.heroDecoBottomLeft, { opacity: sparkleAnim2, transform: [{ translateY: floatAnim2 }] }]}
+              style={[
+                styles.heroDecoBottomLeft,
+                { opacity: sparkleAnim2, transform: [{ translateY: floatAnim2 }] },
+              ]}
             >
               ✨
             </Animated.Text>
             <Animated.Text
-              style={[styles.heroDecoBottomRight, { opacity: sparkleAnim1, transform: [{ translateY: floatAnim1 }] }]}
+              style={[
+                styles.heroDecoBottomRight,
+                { opacity: sparkleAnim1, transform: [{ translateY: floatAnim1 }] },
+              ]}
             >
               💖
             </Animated.Text>
@@ -847,43 +1017,57 @@ export default function App() {
             )}
           </View>
 
-          {/* Thống kê Doanh thu & Chi phí tháng */}
+          {/* Thống kê Thu nhập tháng hiện tại (Tự reset sang tháng mới) + Nút Biểu đồ */}
           <View style={[styles.statsCard, { borderColor: theme.cardBorder }]}>
             <View style={styles.statsHeader}>
-              <Text style={[styles.statsTitle, { color: theme.primaryDark }]}>
-                💰 Doanh thu tháng này
-              </Text>
-              <View style={{ flexDirection: 'row', gap: 8 }}>
+              <View>
+                <Text style={[styles.statsTitle, { color: theme.primaryDark }]}>
+                  💰 Thu nhập {currentMonthLabel}
+                </Text>
+                <Text style={styles.statsSubNote}>Tự reset về 0đ khi sang tháng mới</Text>
+              </View>
+              <View style={{ flexDirection: 'row', gap: 6 }}>
                 <TouchableOpacity
                   style={styles.miniBtn}
                   onPress={() => setHideMoney(!hideMoney)}
                 >
-                  <Text style={styles.miniBtnText}>{hideMoney ? '👁️ Hiện' : '🙈 Ẩn'}</Text>
+                  <Text style={styles.miniBtnText}>{hideMoney ? '👁️' : '🙈'}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.miniBtn}
                   onPress={() => setExpenseModalVisible(true)}
                 >
-                  <Text style={styles.miniBtnText}>+ Chi phí</Text>
+                  <Text style={styles.miniBtnText}>+ Chi</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.miniBtn, { backgroundColor: theme.primary }]}
+                  onPress={() => {
+                    setChartYear(new Date().getFullYear());
+                    setChartModalVisible(true);
+                  }}
+                >
+                  <Text style={[styles.miniBtnText, { color: '#ffffff' }]}>📊 Biểu đồ</Text>
                 </TouchableOpacity>
               </View>
             </View>
 
             <View style={styles.statsGrid}>
               <View style={styles.statBox}>
-                <Text style={styles.statLabel}>Tổng nhận</Text>
-                <Text style={styles.statVal}>{hideMoney ? '******' : formatMoney(monthRevenue)}</Text>
+                <Text style={styles.statLabel}>Thực nhận ({monthDoneCount} đơn)</Text>
+                <Text style={[styles.statVal, { color: theme.primaryDark }]}>
+                  {hideMoney ? '******' : formatMoney(monthEarned)}
+                </Text>
               </View>
               <View style={styles.statBox}>
-                <Text style={styles.statLabel}>Còn phải thu</Text>
-                <Text style={[styles.statVal, { color: '#d97706' }]}>
-                  {hideMoney ? '******' : formatMoney(monthRemaining)}
+                <Text style={styles.statLabel}>Chi phí tháng</Text>
+                <Text style={[styles.statVal, { color: '#dc2626' }]}>
+                  {hideMoney ? '******' : formatMoney(monthExpense)}
                 </Text>
               </View>
               <View style={styles.statBox}>
                 <Text style={styles.statLabel}>Lãi thực</Text>
                 <Text style={[styles.statVal, { color: '#059669' }]}>
-                  {hideMoney ? '******' : formatMoney(monthRevenue - monthExpense)}
+                  {hideMoney ? '******' : formatMoney(monthEarned - monthExpense)}
                 </Text>
               </View>
             </View>
@@ -906,7 +1090,10 @@ export default function App() {
               {SERVICE_PRESETS.map((p) => (
                 <TouchableOpacity
                   key={p.label}
-                  style={[styles.presetChip, { borderColor: theme.cardBorder, backgroundColor: theme.softBg }]}
+                  style={[
+                    styles.presetChip,
+                    { borderColor: theme.cardBorder, backgroundColor: theme.softBg },
+                  ]}
                   onPress={() => {
                     setNotes(p.note);
                     setPrice(p.price);
@@ -930,7 +1117,10 @@ export default function App() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.label}>📞 Số điện thoại</Text>
                 <TextInput
-                  style={[styles.input, { borderColor: theme.cardBorder, backgroundColor: theme.softBg }]}
+                  style={[
+                    styles.input,
+                    { borderColor: theme.cardBorder, backgroundColor: theme.softBg },
+                  ]}
                   placeholder="098xxxxxxx"
                   placeholderTextColor="#9ca3af"
                   keyboardType="phone-pad"
@@ -941,7 +1131,10 @@ export default function App() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.label}>💬 Zalo / Facebook</Text>
                 <TextInput
-                  style={[styles.input, { borderColor: theme.cardBorder, backgroundColor: theme.softBg }]}
+                  style={[
+                    styles.input,
+                    { borderColor: theme.cardBorder, backgroundColor: theme.softBg },
+                  ]}
                   placeholder="FB Ngọc Anh..."
                   placeholderTextColor="#9ca3af"
                   value={clientSocial}
@@ -963,7 +1156,10 @@ export default function App() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.label}>💵 Giá gói (VNĐ)</Text>
                 <TextInput
-                  style={[styles.input, { borderColor: theme.cardBorder, backgroundColor: theme.softBg }]}
+                  style={[
+                    styles.input,
+                    { borderColor: theme.cardBorder, backgroundColor: theme.softBg },
+                  ]}
                   placeholder="500000"
                   placeholderTextColor="#9ca3af"
                   keyboardType="numeric"
@@ -974,7 +1170,10 @@ export default function App() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.label}>💳 Đã cọc (VNĐ)</Text>
                 <TextInput
-                  style={[styles.input, { borderColor: theme.cardBorder, backgroundColor: theme.softBg }]}
+                  style={[
+                    styles.input,
+                    { borderColor: theme.cardBorder, backgroundColor: theme.softBg },
+                  ]}
                   placeholder="200000"
                   placeholderTextColor="#9ca3af"
                   keyboardType="numeric"
@@ -1084,8 +1283,8 @@ export default function App() {
           <View style={styles.tabsRow}>
             {[
               { id: 'today', label: 'Hôm nay' },
-              { id: 'upcoming', label: 'Sắp tới' },
-              { id: 'done', label: 'Đã xong' },
+              { id: 'upcoming', label: 'Đang chờ' },
+              { id: 'done', label: 'Thành công' },
               { id: 'all', label: 'Tất cả' },
             ].map((t) => {
               const active = activeTab === t.id;
@@ -1103,7 +1302,7 @@ export default function App() {
 
           {filteredBookings.length === 0 ? (
             <View style={[styles.emptyCard, { borderColor: theme.cardBorder }]}>
-              <Text style={styles.emptyText}>Không có lịch nào trong mục này 🌸</Text>
+              <Text style={styles.emptyText}>Không có đơn hàng nào trong mục này 🌸</Text>
             </View>
           ) : (
             filteredBookings.map((item) => {
@@ -1116,7 +1315,10 @@ export default function App() {
                   key={item.id}
                   style={[
                     styles.bookingCard,
-                    { borderLeftColor: theme.primary, borderColor: theme.cardBorder },
+                    {
+                      borderLeftColor: item.isDone ? '#10b981' : theme.primary,
+                      borderColor: theme.cardBorder,
+                    },
                   ]}
                 >
                   <View style={styles.bookingTop}>
@@ -1126,10 +1328,16 @@ export default function App() {
                       </Text>
                     </View>
                     <View style={{ flexDirection: 'row', gap: 6 }}>
-                      <TouchableOpacity style={styles.editCardBtn} onPress={() => startEditBooking(item)}>
+                      <TouchableOpacity
+                        style={styles.editCardBtn}
+                        onPress={() => startEditBooking(item)}
+                      >
                         <Text style={styles.editCardText}>Sửa</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity style={styles.deleteBtn} onPress={() => handleDeleteBooking(item)}>
+                      <TouchableOpacity
+                        style={styles.deleteBtn}
+                        onPress={() => handleDeleteBooking(item)}
+                      >
                         <Text style={styles.deleteText}>Xóa</Text>
                       </TouchableOpacity>
                     </View>
@@ -1152,11 +1360,19 @@ export default function App() {
                   )}
                   {!!item.notes && <Text style={styles.bookingDetail}>💎 {item.notes}</Text>}
 
-                  {(item.price > 0 || item.deposit > 0) && (
-                    <Text style={styles.moneyLine}>
-                      💵 Giá: {formatMoney(item.price)} • Cọc: {formatMoney(item.deposit)} •{' '}
-                      {item.isPaidFull ? '✅ Đã thu đủ' : `Còn thu: ${formatMoney(remaining)}`}
-                    </Text>
+                  {item.isDone ? (
+                    <View style={styles.doneBanner}>
+                      <Text style={styles.doneBannerText}>
+                        🎉 Thành công • Thực nhận: {formatMoney(getBookingEarned(item))}
+                      </Text>
+                    </View>
+                  ) : (
+                    (item.price > 0 || item.deposit > 0) && (
+                      <Text style={styles.moneyLine}>
+                        💵 Giá: {formatMoney(item.price)} • Cọc: {formatMoney(item.deposit)} • Còn
+                        thu: {formatMoney(remaining)}
+                      </Text>
+                    )
                   )}
 
                   <View style={styles.quickActionRow}>
@@ -1186,17 +1402,26 @@ export default function App() {
                     >
                       <Text style={styles.quickBtnText}>💬 Nhắc khách</Text>
                     </TouchableOpacity>
+
                     <TouchableOpacity
-                      style={[styles.quickBtn, item.isPaidFull && { backgroundColor: '#d1fae5' }]}
-                      onPress={() => togglePaidFull(item)}
+                      style={[
+                        styles.successOrderBtn,
+                        item.isDone && { backgroundColor: '#d1fae5', borderColor: '#10b981' },
+                      ]}
+                      onPress={() => openCompleteModal(item)}
                     >
-                      <Text style={[styles.quickBtnText, item.isPaidFull && { color: '#065f46' }]}>
-                        {item.isPaidFull ? '✅ Đã thu đủ' : 'Thu đủ'}
+                      <Text
+                        style={[
+                          styles.successOrderText,
+                          item.isDone && { color: '#065f46' },
+                        ]}
+                      >
+                        {item.isDone ? '✏️ Sửa tiền nhận' : '✅ Thành công'}
                       </Text>
                     </TouchableOpacity>
                   </View>
 
-                  {hasActiveAlarm && (
+                  {hasActiveAlarm && !item.isDone && (
                     <TouchableOpacity
                       style={styles.dismissAlarmBtn}
                       onPress={() => dismissBookingAlarm(item.id, false)}
@@ -1210,6 +1435,178 @@ export default function App() {
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* Modal Xác nhận Thành công + Nhập tiền thực nhận */}
+      <Modal visible={completeModalVisible} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalBox}>
+            <Text style={[styles.modalTitle, { color: '#059669' }]}>✅ Xác nhận đơn thành công</Text>
+            <Text style={{ color: '#4b5563', marginBottom: 10, fontSize: 14 }}>
+              Khách: <Text style={{ fontWeight: '800' }}>{completingBooking?.clientName}</Text>
+            </Text>
+            <Text style={styles.label}>💵 Số tiền thực tế nhận được (VNĐ)</Text>
+            <TextInput
+              style={[styles.input, { fontSize: 18, fontWeight: '800', color: '#059669' }]}
+              keyboardType="numeric"
+              placeholder="VD: 500000"
+              placeholderTextColor="#9ca3af"
+              value={receivedInput}
+              onChangeText={setReceivedInput}
+            />
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setCompleteModalVisible(false)}
+              >
+                <Text style={styles.modalCancelText}>Hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalConfirmBtn, { backgroundColor: '#059669' }]}
+                onPress={confirmCompleteOrder}
+              >
+                <Text style={styles.modalConfirmText}>Xác nhận</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal Biểu đồ Thu nhập Hàng tháng & Hàng năm */}
+      <Modal visible={chartModalVisible} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalBox, { maxHeight: '88%' }]}>
+            <Text style={[styles.modalTitle, { color: theme.primaryDark }]}>
+              📊 Biểu đồ Thu nhập
+            </Text>
+
+            <View style={styles.chartSwitchRow}>
+              <TouchableOpacity
+                style={[
+                  styles.chartSwitchBtn,
+                  chartMode === 'month' && { backgroundColor: theme.primary },
+                ]}
+                onPress={() => setChartMode('month')}
+              >
+                <Text
+                  style={[
+                    styles.chartSwitchText,
+                    chartMode === 'month' && { color: '#ffffff' },
+                  ]}
+                >
+                  Hàng tháng (T1–T12)
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.chartSwitchBtn,
+                  chartMode === 'year' && { backgroundColor: theme.primary },
+                ]}
+                onPress={() => setChartMode('year')}
+              >
+                <Text
+                  style={[
+                    styles.chartSwitchText,
+                    chartMode === 'year' && { color: '#ffffff' },
+                  ]}
+                >
+                  Hàng năm
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {chartMode === 'month' ? (
+              <View>
+                <View style={styles.yearPickerRow}>
+                  <TouchableOpacity
+                    style={styles.yearArrowBtn}
+                    onPress={() => setChartYear((y) => y - 1)}
+                  >
+                    <Text style={styles.yearArrowText}>◀</Text>
+                  </TouchableOpacity>
+                  <Text style={styles.yearTitle}>
+                    Năm {chartYear} • Tổng: {formatMoney(selectedYearTotal)}
+                  </Text>
+                  <TouchableOpacity
+                    style={styles.yearArrowBtn}
+                    onPress={() => setChartYear((y) => y + 1)}
+                  >
+                    <Text style={styles.yearArrowText}>▶</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View style={styles.barChartArea}>
+                    {monthlyBars.map((bar) => (
+                      <View key={bar.label} style={styles.barCol}>
+                        <Text style={styles.barValueLabel}>
+                          {bar.value > 0 ? formatShortMoney(bar.value) : ''}
+                        </Text>
+                        <View style={styles.barTrack}>
+                          <View
+                            style={[
+                              styles.barFill,
+                              {
+                                height: `${Math.max(bar.value > 0 ? 8 : 0, bar.pct)}%`,
+                                backgroundColor: bar.isCurrent ? theme.primary : '#f472b6',
+                              },
+                            ]}
+                          />
+                        </View>
+                        <Text
+                          style={[
+                            styles.barAxisLabel,
+                            bar.isCurrent && { color: theme.primaryDark, fontWeight: '800' },
+                          ]}
+                        >
+                          {bar.label}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                </ScrollView>
+              </View>
+            ) : (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <View style={[styles.barChartArea, { minWidth: 280 }]}>
+                  {yearlyBars.map((bar) => (
+                    <View key={bar.label} style={[styles.barCol, { width: 64 }]}>
+                      <Text style={styles.barValueLabel}>
+                        {bar.value > 0 ? formatShortMoney(bar.value) : '0'}
+                      </Text>
+                      <View style={[styles.barTrack, { width: 32 }]}>
+                        <View
+                          style={[
+                            styles.barFill,
+                            {
+                              height: `${Math.max(bar.value > 0 ? 10 : 0, bar.pct)}%`,
+                              backgroundColor: bar.isCurrent ? theme.primary : '#a78bfa',
+                            },
+                          ]}
+                        />
+                      </View>
+                      <Text
+                        style={[
+                          styles.barAxisLabel,
+                          bar.isCurrent && { color: theme.primaryDark, fontWeight: '800' },
+                        ]}
+                      >
+                        {bar.label}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </ScrollView>
+            )}
+
+            <TouchableOpacity
+              style={[styles.modalFullBtn, { backgroundColor: theme.primary, marginTop: 14 }]}
+              onPress={() => setChartModalVisible(false)}
+            >
+              <Text style={styles.modalConfirmText}>Đóng</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {/* Modal Đổi tên */}
       <Modal visible={nameModalVisible} transparent animationType="fade">
@@ -1550,14 +1947,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 10,
   },
-  statsTitle: { fontSize: 15, fontWeight: '800' },
+  statsTitle: { fontSize: 14.5, fontWeight: '800' },
+  statsSubNote: { fontSize: 10.5, color: '#9ca3af', marginTop: 1 },
   miniBtn: {
     backgroundColor: '#f3f4f6',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
     borderRadius: 10,
   },
-  miniBtnText: { fontSize: 12, fontWeight: '700', color: '#374151' },
+  miniBtnText: { fontSize: 11.5, fontWeight: '700', color: '#374151' },
   statsGrid: { flexDirection: 'row', gap: 8 },
   statBox: {
     flex: 1,
@@ -1566,7 +1964,7 @@ const styles = StyleSheet.create({
     padding: 8,
     alignItems: 'center',
   },
-  statLabel: { fontSize: 11, color: '#6b7280', fontWeight: '600' },
+  statLabel: { fontSize: 10.5, color: '#6b7280', fontWeight: '600', textAlign: 'center' },
   statVal: { fontSize: 13, fontWeight: '800', color: '#111827', marginTop: 2 },
   card: {
     backgroundColor: '#ffffff',
@@ -1694,15 +2092,34 @@ const styles = StyleSheet.create({
   bookingTags: { fontSize: 12.5, color: '#db2777', fontWeight: '700', marginTop: 3 },
   bookingDetail: { fontSize: 13, color: '#4b5563', marginTop: 3 },
   bookingSocial: { fontSize: 13, color: '#2563eb', fontWeight: '700', marginTop: 3 },
-  moneyLine: { fontSize: 12.5, color: '#047857', fontWeight: '700', marginTop: 6 },
+  moneyLine: { fontSize: 12.5, color: '#b45309', fontWeight: '700', marginTop: 6 },
+  doneBanner: {
+    marginTop: 8,
+    backgroundColor: '#ecfdf5',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#a7f3d0',
+  },
+  doneBannerText: { color: '#047857', fontWeight: '800', fontSize: 13 },
   quickActionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
   quickBtn: {
     backgroundColor: '#f3f4f6',
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderRadius: 10,
   },
   quickBtnText: { fontSize: 12, fontWeight: '700', color: '#374151' },
+  successOrderBtn: {
+    backgroundColor: '#059669',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#059669',
+  },
+  successOrderText: { fontSize: 12, fontWeight: '800', color: '#ffffff' },
   dismissAlarmBtn: {
     marginTop: 10,
     backgroundColor: '#fee2e2',
@@ -1750,6 +2167,48 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   modalConfirmText: { color: '#ffffff', fontWeight: '800', fontSize: 15 },
+  chartSwitchRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  chartSwitchBtn: {
+    flex: 1,
+    backgroundColor: '#f3f4f6',
+    paddingVertical: 9,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  chartSwitchText: { fontSize: 13, fontWeight: '700', color: '#374151' },
+  yearPickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+    backgroundColor: '#f9fafb',
+    padding: 8,
+    borderRadius: 12,
+  },
+  yearArrowBtn: { paddingHorizontal: 12, paddingVertical: 4 },
+  yearArrowText: { fontSize: 16, fontWeight: '800', color: '#374151' },
+  yearTitle: { fontSize: 13.5, fontWeight: '800', color: '#111827' },
+  barChartArea: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    height: 195,
+    paddingTop: 22,
+    paddingBottom: 6,
+    paddingHorizontal: 4,
+    gap: 8,
+  },
+  barCol: { alignItems: 'center', width: 34, height: '100%', justifyContent: 'flex-end' },
+  barValueLabel: { fontSize: 9.5, fontWeight: '700', color: '#4b5563', marginBottom: 4 },
+  barTrack: {
+    width: 20,
+    height: 130,
+    backgroundColor: '#f3f4f6',
+    borderRadius: 8,
+    justifyContent: 'flex-end',
+    overflow: 'hidden',
+  },
+  barFill: { width: '100%', borderRadius: 8 },
+  barAxisLabel: { fontSize: 11, fontWeight: '600', color: '#6b7280', marginTop: 6 },
   toneRow: {
     flexDirection: 'row',
     alignItems: 'center',
