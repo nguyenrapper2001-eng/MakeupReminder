@@ -220,7 +220,7 @@ export default function App() {
 
   // Modal Biểu đồ Hàng tháng & Hàng năm
   const [chartModalVisible, setChartModalVisible] = useState(false);
-  const [chartMode, setChartMode] = useState('month'); // 'month' | 'year'
+  const [chartMode, setChartMode] = useState('month');
   const [chartYear, setChartYear] = useState(new Date().getFullYear());
 
   // Countdown tick & Test alarm
@@ -316,7 +316,6 @@ export default function App() {
     }
   };
 
-  // Tự hủy các hồi chuông 2-3-4-5 khi người dùng mở app lúc chuông đang réo
   const silenceCurrentlyRingingAlarms = () => {
     const now = Date.now();
     setTestNotifIds((prev) => {
@@ -402,7 +401,6 @@ export default function App() {
 
     init();
 
-    // Khi bấm vào thông báo hoặc nút "Tắt chuông báo" -> hủy sạch lần 2-3-4-5...
     const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
       const data = response?.notification?.request?.content?.data;
       Notifications.dismissAllNotificationsAsync().catch(() => {});
@@ -413,7 +411,6 @@ export default function App() {
       }
     });
 
-    // Khi người dùng thức dậy và mở app lên -> tự hủy các lần réo còn lại
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         setNowTick(Date.now());
@@ -588,7 +585,6 @@ export default function App() {
     setShowIosPicker(true);
   };
 
-  // Mở bảng xác nhận Thành công & nhập số tiền nhận được
   const openCompleteModal = (item) => {
     setCompletingBooking(item);
     const defaultAmt =
@@ -727,7 +723,6 @@ export default function App() {
     setThemeModalVisible(false);
   };
 
-  // Checklist helpers
   const toggleCheckItem = async (id) => {
     const next = checklist.map((c) => (c.id === id ? { ...c, done: !c.done } : c));
     setChecklist(next);
@@ -748,7 +743,6 @@ export default function App() {
     await AsyncStorage.setItem(STORAGE_KEYS.CHECKLIST, JSON.stringify(next));
   };
 
-  // Expense helpers
   const addExpense = async () => {
     if (!expTitle.trim() || !parseNum(expAmount)) return;
     const next = [
@@ -772,7 +766,6 @@ export default function App() {
     await AsyncStorage.setItem(STORAGE_KEYS.EXPENSES, JSON.stringify(next));
   };
 
-  // Backup / Restore
   const handleExportBackup = async () => {
     const payload = JSON.stringify({ bookings, expenses, artistName, checklist });
     await Share.share({ message: payload });
@@ -798,7 +791,6 @@ export default function App() {
     }
   };
 
-  // Thống kê tháng hiện tại (tự reset sang tháng mới, không cộng dồn) & dữ liệu Biểu đồ
   const {
     currentMonthLabel,
     monthEarned,
@@ -905,7 +897,7 @@ export default function App() {
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: theme.bg }]}>
-      <StatusBar barStyle="light-content" />
+      <StatusBar barStyle="dark-content" />
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -1017,7 +1009,7 @@ export default function App() {
             )}
           </View>
 
-          {/* Thống kê Thu nhập tháng hiện tại (Tự reset sang tháng mới) + Nút Biểu đồ */}
+          {/* Thống kê Thu nhập tháng hiện tại + Nút Biểu đồ */}
           <View style={[styles.statsCard, { borderColor: theme.cardBorder }]}>
             <View style={styles.statsHeader}>
               <View>
@@ -1232,6 +1224,7 @@ export default function App() {
                   mode="datetime"
                   display="spinner"
                   themeVariant="light"
+                  locale="vi-VN"
                   textColor="#111827"
                   onChange={(_, selected) => {
                     if (selected) setAppointmentDate(selected);
